@@ -16,7 +16,8 @@ window.PLANB_CONFIG = {
     appId: "1:624425948693:web:97d8003298fa9fc4e2a01c"
   },
 
-  adminEmail: "ahmedashrafko09@gmail.com",
+  // admin username: admin  (internal email admin@planbpizza.app)
+  adminDomain: "planbpizza.app",
 
   // رقم واتساب الطلبات (بالكود الدولي ومن غير + أو مسافات)
   whatsapp: "201033420779",
