@@ -106,6 +106,11 @@
     var cur = cats.filter(function (c) { return c.id === state.active; })[0];
     note.textContent = cur.note || "";
     note.classList.toggle("hidden", !cur.note);
+    var banner = document.getElementById("catBanner");
+    var bimg = PB.safeImg(cur.image);
+    banner.textContent = "";
+    banner.classList.toggle("hidden", !bimg);
+    if (bimg) banner.appendChild(el("img", { src: bimg, alt: cur.name }));
 
     grid.textContent = "";
     state.items
@@ -123,8 +128,10 @@
           "aria-label": "أضف " + it.name + " للسلة",
           onclick: function () { setQty(it.id, 1); PB.toast("اتضاف " + it.name + " للسلة"); }
         });
-        grid.appendChild(el("div", { class: "dish" + (off ? " dish--off" : "") },
-          el("div", null,
+        var img = PB.safeImg(it.image);
+        grid.appendChild(el("div", { class: "dish" + (off ? " dish--off" : "") + (img ? " dish--img" : "") },
+          img ? el("img", { class: "dish__img", src: img, alt: it.name, loading: "lazy" }) : null,
+          el("div", { class: "dish__body" },
             el("div", { class: "dish__name", text: it.name }),
             el("div", { class: "dish__price" }, PB.num(it.price), el("small", { text: C.currency }))
           ),

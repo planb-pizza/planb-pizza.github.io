@@ -72,6 +72,13 @@
       return typeof u === "string" && /^https:\/\//i.test(u.trim()) ? u.trim() : "";
     },
 
+    // صورة محفوظة: نقبل بس data:image أو https
+    safeImg: function (u) {
+      if (typeof u !== "string") return "";
+      if (/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+\/=]+$/.test(u)) return u;
+      return PB.safeUrl(u);
+    },
+
     waLink: function (text) {
       return "https://wa.me/" + String(C.whatsapp || "").replace(/\D/g, "") + (text ? "?text=" + encodeURIComponent(text) : "");
     },

@@ -51,7 +51,7 @@
     $("loginBox").classList.remove("hidden");
   }
 
-  // username -> internal email (admin -> admin@planbpizza.app)
+  // اسم المستخدم بيتحوّل لإيميل داخلي (مثلًا admin ← admin@planbpizza.app)
   function toEmail(u) {
     u = String(u || "").trim().toLowerCase();
     return u.indexOf("@") >= 0 ? u : u + "@" + (C.adminDomain || "planbpizza.app");
@@ -312,6 +312,59 @@
     return b;
   }
 
+  /* ---------- الصور: بتتصغّر في المتصفح وتتحفظ في قاعدة البيانات ---------- */
+  function resizeImage(file, maxSide) {
+    return new Promise(function (resolve, reject) {
+      if (!file || !/^image\//.test(file.type)) { reject(new Error("not-image")); return; }
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        var scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        var w = Math.round(img.width * scale), h = Math.round(img.height * scale);
+        var cv = document.createElement("canvas");
+        cv.width = w; cv.height = h;
+        var ctx = cv.getContext("2d");
+        ctx.fillStyle = "#000"; ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        var q = 0.78, data = cv.toDataURL("image/jpeg", q);
+        while (data.length > 180000 && q > 0.4) { q -= 0.08; data = cv.toDataURL("image/jpeg", q); }
+        resolve(data);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error("bad-image")); };
+      img.src = url;
+    });
+  }
+
+  function pickImage(onPicked) {
+    var inp = el("input", { type: "file", accept: "image/*", style: "display:none" });
+    document.body.appendChild(inp);
+    inp.addEventListener("change", function () {
+      var f = inp.files && inp.files[0];
+      inp.remove();
+      if (!f) return;
+      PB.toast("جاري تجهيز الصورة…");
+      resizeImage(f, 640).then(onPicked).catch(function () { PB.toast("الملف ده مش صورة", "error"); });
+    });
+    inp.click();
+  }
+
+  var CAMERA = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"></path><circle cx="12" cy="13" r="3.5"></circle></svg>';
+
+  // زرار صورة: بيعرض الصورة الحالية، ودوسة عليه تغيّرها
+  function photoControl(current, label, onSet, onClear, big) {
+    var has = PB.safeImg(current);
+    var btn = el("button", { type: "button", class: "photo-btn" + (big ? " photo-btn--big" : ""), "aria-label": (has ? "غيّر " : "أضف ") + label, title: (has ? "غيّر " : "أضف ") + label,
+      onclick: function () { pickImage(onSet); } });
+    if (has) btn.appendChild(el("img", { src: has, alt: "" }));
+    else { btn.innerHTML = CAMERA; if (big) btn.appendChild(el("span", { text: "صورة القسم" })); }
+    var wrap = el("div", { class: "photo-ctl" }, btn);
+    if (has) wrap.appendChild(el("button", { type: "button", class: "link-btn", text: "شيل الصورة", onclick: function () {
+      if (window.confirm("تشيل " + label + "؟")) onClear();
+    } }));
+    return wrap;
+  }
+
   function renderMenu() {
     var box = $("menuAdmin");
     if (S.cats === null || S.items === null) return;
@@ -341,6 +394,9 @@
 
       var card = el("section", { class: "cat-card", "aria-label": "قسم " + (c.name || "") },
         el("div", { class: "cat-card__head" },
+          photoControl(c.image, "صورة القسم " + (c.name || ""),
+            function (data) { save(fs.updateDoc(fs.doc(db, "categories", c.id), { image: data }), "اتحفظت صورة القسم"); },
+            function () { save(fs.updateDoc(fs.doc(db, "categories", c.id), { image: fs.deleteField() }), "اتشالت الصورة"); }, true),
           el("label", { class: "field" }, "اسم القسم", nameIn),
           el("label", { class: "field" }, "ملاحظة تحت القسم", noteIn),
           iconBtn(ARROW_UP, "طلّع القسم لفوق", function () { swapOrder("categories", c, S.cats[ci - 1]); }, ci === 0),
@@ -369,6 +425,9 @@
           save(fs.updateDoc(fs.doc(db, "menu", it.id), { available: av.checked }), av.checked ? "الصنف متاح" : "الصنف اتقفل");
         });
         card.appendChild(el("div", { class: "item-row" },
+          photoControl(it.image, "صورة " + (it.name || "الصنف"),
+            function (data) { save(fs.updateDoc(fs.doc(db, "menu", it.id), { image: data }), "اتحفظت صورة " + (it.name || "")); },
+            function () { save(fs.updateDoc(fs.doc(db, "menu", it.id), { image: fs.deleteField() }), "اتشالت الصورة"); }),
           n, p,
           el("label", { class: "toggle" }, av, "متاح"),
           el("div", { style: "display:flex;gap:6px" },
@@ -384,7 +443,7 @@
       // إضافة صنف
       var newName = el("input", { type: "text", placeholder: "صنف جديد", maxlength: "80", "aria-label": "اسم الصنف الجديد" });
       var newPrice = el("input", { type: "number", placeholder: "السعر", min: "0", step: "1", inputmode: "decimal", "aria-label": "سعر الصنف الجديد" });
-      var addForm = el("form", { class: "item-row" }, newName, newPrice,
+      var addForm = el("form", { class: "item-row" }, el("span", { "aria-hidden": "true" }), newName, newPrice,
         el("button", { type: "submit", class: "btn btn--primary btn--sm", text: "أضف صنف" }));
       addForm.addEventListener("submit", function (e) {
         e.preventDefault();
