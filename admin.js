@@ -51,32 +51,27 @@
     $("loginBox").classList.remove("hidden");
   }
 
-  $("loginBtn").addEventListener("click", function () {
+  // username -> internal email (admin -> admin@planbpizza.app)
+  function toEmail(u) {
+    u = String(u || "").trim().toLowerCase();
+    return u.indexOf("@") >= 0 ? u : u + "@" + (C.adminDomain || "planbpizza.app");
+  }
+
+  $("loginForm").addEventListener("submit", function (e) {
+    e.preventDefault();
     unlockAudio();
     var btn = $("loginBtn"), err = $("loginErr");
     err.classList.add("hidden");
-    btn.disabled = true;
-    var A = S.fb.authMod;
-    var provider = new A.GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: "select_account" });
-    A.signInWithPopup(S.fb.auth, provider)
-      .then(function (res) {
-        var allowed = String(C.adminEmail || "").toLowerCase();
-        if (allowed && String(res.user.email || "").toLowerCase() !== allowed) {
-          err.textContent = "الحساب ده (" + res.user.email + ") مش مسموح له يدخل الإدارة.";
-          err.classList.remove("hidden");
-          return A.signOut(S.fb.auth);
-        }
-      })
+    btn.disabled = true; btn.textContent = "جاري الدخول…";
+    S.fb.authMod.signInWithEmailAndPassword(S.fb.auth, toEmail($("l-user").value), $("l-pass").value)
       .catch(function (e2) {
         console.error(e2);
-        if (e2 && (e2.code === "auth/popup-closed-by-user" || e2.code === "auth/cancelled-popup-request")) return;
-        err.textContent = e2 && e2.code === "auth/unauthorized-domain"
-          ? "الدومين ده لسه مش مضاف في Firebase (Authentication › Settings › Authorized domains)."
-          : (e2 && e2.code === "auth/popup-blocked" ? "المتصفح منع نافذة الدخول. اسمح بالنوافذ المنبثقة وجرّب تاني." : "مقدرناش ندخل. جرّب تاني.");
+        err.textContent = e2 && e2.code === "auth/too-many-requests"
+          ? "محاولات كتير غلط. استنى شوية وجرّب تاني."
+          : "اسم المستخدم أو كلمة السر غلط.";
         err.classList.remove("hidden");
       })
-      .then(function () { btn.disabled = false; });
+      .then(function () { btn.disabled = false; btn.textContent = "دخول"; $("l-pass").value = ""; });
   });
 
   $("logout").addEventListener("click", function () { S.fb.authMod.signOut(S.fb.auth); });
@@ -100,7 +95,7 @@
     $("loginBox").classList.add("hidden");
     $("app").classList.remove("hidden");
     $("userBox").classList.remove("hidden");
-    $("userEmail").textContent = S.user.email || "";
+    $("userEmail").textContent = String(S.user.email || "").replace("@" + (C.adminDomain || "planbpizza.app"), "");
     var fs = S.fb.fs, db = S.fb.db;
 
     var q = fs.query(fs.collection(db, "orders"), fs.orderBy("createdAt", "desc"), fs.limit(300));
