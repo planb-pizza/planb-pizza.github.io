@@ -5,8 +5,8 @@
   var $ = function (id) { return document.getElementById(id); };
 
   var STATUSES = {
-    "new":        { label: "جديد",        next: "preparing",  nextLabel: "ابدأ التحضير" },
-    "preparing":  { label: "تحت التحضير", next: "delivering", nextLabel: "خرج للتوصيل" },
+    "new":        { label: "جديد",        next: "preparing",  nextLabel: "ابدأ التنفيذ" },
+    "preparing":  { label: "قيد التنفيذ", next: "delivering", nextLabel: "خرج للتوصيل" },
     "delivering": { label: "في الطريق",   next: "done",       nextLabel: "اتسلّم" },
     "done":       { label: "اتسلّم" },
     "cancelled":  { label: "ملغي" }
@@ -14,7 +14,7 @@
   var FILTERS = [
     { id: "active", label: "الشغالة", test: function (s) { return s === "new" || s === "preparing" || s === "delivering"; } },
     { id: "new", label: "جديد" },
-    { id: "preparing", label: "تحت التحضير" },
+    { id: "preparing", label: "قيد التنفيذ" },
     { id: "delivering", label: "في الطريق" },
     { id: "done", label: "اتسلّم" },
     { id: "cancelled", label: "ملغي" },
@@ -179,10 +179,47 @@
     return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
   }
 
+  /* رسايل واتساب للزبون */
+  var NOTIFY_KEY = "planb_wa_notify";
+  function notifyOn() { try { return localStorage.getItem(NOTIFY_KEY) !== "0"; } catch (e) { return true; } }
+  function waNumber(phone) {
+    var d = String(phone || "").replace(/\D/g, "");
+    if (d.indexOf("00") === 0) d = d.slice(2);
+    if (d.charAt(0) === "0") d = "2" + d;          // 01xxxxxxxxx ← 201xxxxxxxxx (مصر)
+    return d;
+  }
+  function trackLink(o) {
+    return location.origin + location.pathname.replace(/admin\.html$/, "") + "?track=" + o.id;
+  }
+  function customerMessage(o, status) {
+    var code = "#" + PB.orderCode(o.id);
+    var hi = "أهلًا " + (o.customerName || "") + "،\n";
+    var link = "\n\nتابع طلبك من هنا:\n" + trackLink(o);
+    switch (status) {
+      case "new": return hi + "استلمنا طلبك رقم " + code + " من Plan B بإجمالي " + money(o.total) + "." + link;
+      case "preparing": return hi + "طلبك رقم " + code + " قيد التنفيذ دلوقتي في Plan B." + link;
+      case "delivering": return hi + "طلبك رقم " + code + " خرج للتوصيل وفي الطريق ليك. جهّز " + money(o.total) + " لو سمحت." + link;
+      case "done": return hi + "طلبك رقم " + code + " اتسلّم. بالهنا والشفا، ونتمنى نشوفك تاني في Plan B!";
+      case "cancelled": return hi + "للأسف طلبك رقم " + code + " اتلغى. لو عندك أي استفسار كلّمنا على الرقم ده.";
+    }
+    return "";
+  }
+  function waTo(o, status) {
+    return "https://wa.me/" + waNumber(o.phone) + "?text=" + encodeURIComponent(customerMessage(o, status));
+  }
+
   function setStatus(o, status) {
-    var fs = S.fb.fs;
-    fs.updateDoc(fs.doc(S.fb.db, "orders", o.id), { status: status, updatedAt: fs.serverTimestamp() })
-      .then(function () { PB.toast("الطلب #" + PB.orderCode(o.id) + ": " + STATUSES[status].label); })
+    // واتساب لازم يتفتح فورًا مع الضغطة عشان المتصفح ما يمنعوش
+    if (notifyOn() && waNumber(o.phone).length >= 10 && status !== "new") window.open(waTo(o, status), "_blank", "noopener");
+    var fs = S.fb.fs, db = S.fb.db, b = fs.writeBatch(db);
+    b.update(fs.doc(db, "orders", o.id), { status: status, updatedAt: fs.serverTimestamp() });
+    b.set(fs.doc(db, "orderStatus", o.id), {
+      status: status, code: PB.orderCode(o.id), total: Number(o.total) || 0,
+      items: (Array.isArray(o.items) ? o.items : []).map(function (l) { return { name: String(l.name || ""), qty: Number(l.qty) || 0, price: Number(l.price) || 0 }; }),
+      updatedAt: fs.serverTimestamp()
+    }, { merge: true });
+    b.commit()
+      .then(function () { PB.toast("الطلب " + "#" + PB.orderCode(o.id) + ": " + STATUSES[status].label); })
       .catch(denied);
   }
 
@@ -196,6 +233,11 @@
       [money(today.reduce(function (s, o) { return s + (Number(o.total) || 0); }, 0)), "مبيعات النهارده"]
     ].forEach(function (s) { stats.appendChild(el("div", { class: "stat" }, el("b", { text: s[0] }), el("span", { text: s[1] }))); });
 
+    if (!$("waToggle")) {
+      var tg = el("input", { type: "checkbox", id: "waToggle", checked: notifyOn() });
+      tg.addEventListener("change", function () { try { localStorage.setItem(NOTIFY_KEY, tg.checked ? "1" : "0"); } catch (e) {} });
+      $("chips").before(el("label", { class: "toggle", style: "margin-bottom:12px" }, tg, "افتح واتساب برسالة جاهزة للزبون مع كل تغيير في حالة الطلب"));
+    }
     var chips = $("chips");
     chips.textContent = "";
     FILTERS.forEach(function (f) {
@@ -232,7 +274,7 @@
           el("strong", { text: o.customerName || "" }),
           el("div", null,
             el("a", { href: "tel:" + phoneDigits, text: o.phone || "" }), "  ·  ",
-            el("a", { href: "https://wa.me/" + waNum, target: "_blank", rel: "noopener", text: "واتساب", style: "color:var(--accent)" })
+            el("a", { href: waTo(o, o.status === "new" ? "new" : o.status), target: "_blank", rel: "noopener", text: o.status === "new" ? "واتساب: أكّد الطلب" : "واتساب", style: "color:var(--accent)" })
           ),
           el("span", { text: o.address || "", style: "color:var(--muted)" })
         ),

@@ -162,8 +162,8 @@
   }
 
   /* ---------- cart drawer ---------- */
-  function openCart() {
-    if (state.view === "success" && cartLines().length) state.view = "cart";
+  function openCart(keepView) {
+    if (keepView !== true && (state.view === "orders" || (state.view === "success" && cartLines().length))) state.view = "cart";
     document.getElementById("overlay").classList.remove("hidden");
     document.getElementById("drawer").classList.remove("hidden");
     document.body.style.overflow = "hidden";
@@ -174,7 +174,7 @@
     document.getElementById("overlay").classList.add("hidden");
     document.getElementById("drawer").classList.add("hidden");
     document.body.style.overflow = "";
-    if (state.view === "success") state.view = "cart";
+    if (state.view === "success" || state.view === "orders") state.view = "cart";
   }
 
   function totalsBlock(lines) {
@@ -201,6 +201,9 @@
     var foot = document.getElementById("drawerFoot");
     body.textContent = "";
     foot.textContent = "";
+    document.getElementById("drawerTitle").textContent = state.view === "orders" ? "طلباتي" : "سلتك";
+
+    if (state.view === "orders") { renderOrdersView(body, foot); return; }
 
     if (state.view === "success" && state.lastOrder) {
       var o = state.lastOrder;
@@ -208,10 +211,14 @@
         el("h3", { text: o.code ? "طلبك وصل!" : "خطوة أخيرة" }),
         o.code ? el("div", null, "رقم الطلب: ", el("span", { class: "code", text: "#" + o.code })) : null,
         el("p", { text: o.code
-          ? "هنكلمك على " + o.phone + " لتأكيد الطلب. لو حابب تتابع معانا أسرع ابعتلنا على واتساب."
+          ? "هنكلمك على " + o.phone + " لتأكيد الطلب، وتقدر تتابع حالته من «طلباتي»."
           : "ابعت الرسالة الجاهزة على واتساب عشان طلبك يوصلنا." }),
-        el("a", { class: "btn btn--primary", href: o.wa, target: "_blank", rel: "noopener",
-          text: o.code ? "تابع الطلب على واتساب" : "ابعت الطلب على واتساب" })
+        o.code
+          ? el("button", { type: "button", class: "btn btn--primary", text: "تابع طلبك", onclick: function () { state.view = "orders"; renderCart(); } })
+          : el("a", { class: "btn btn--primary", href: o.wa, target: "_blank", rel: "noopener", text: "ابعت الطلب على واتساب" }),
+        o.code && "Notification" in window && Notification.permission === "default"
+          ? el("button", { type: "button", class: "btn btn--ghost btn--sm", text: "بلّغني لما حالة الطلب تتغيّر", onclick: function (e) { askNotifications(e.currentTarget); } })
+          : null
       ));
       foot.appendChild(el("button", { type: "button", class: "btn btn--ghost", text: "رجوع للمنيو", onclick: closeCart }));
       return;
@@ -319,10 +326,20 @@
 
     submit.disabled = true;
     submit.textContent = "جاري الإرسال…";
-    var fs = state.fb.fs;
-    var payload = Object.assign({}, order, { createdAt: fs.serverTimestamp() });
-    fs.addDoc(fs.collection(state.fb.db, "orders"), payload).then(function (ref) {
-      done(PB.orderCode(ref.id));
+    var fs = state.fb.fs, db = state.fb.db;
+    var ref = fs.doc(fs.collection(db, "orders"));
+    var code = PB.orderCode(ref.id);
+    var batch = fs.writeBatch(db);
+    batch.set(ref, Object.assign({}, order, { createdAt: fs.serverTimestamp() }));
+    batch.set(fs.doc(db, "orderStatus", ref.id), {
+      code: code, status: "new", total: order.total,
+      items: order.items.map(function (l) { return { name: l.name, qty: l.qty, price: l.price }; }),
+      createdAt: fs.serverTimestamp()
+    });
+    batch.commit().then(function () {
+      addMyOrder(ref.id, code);
+      done(code);
+      watchOrders();
     }).catch(function (e) {
       console.error(e);
       submit.disabled = false;
@@ -340,6 +357,167 @@
     if (field) field.focus();
   }
 
+  /* ---------- طلباتي: تتبع حالة الطلب ---------- */
+  var ORDERS_KEY = "planb_orders_v1";
+  var CUSTOMER_KEY = "planb_customer";
+  var STEPS = [
+    { id: "new", label: "استلمنا طلبك" },
+    { id: "preparing", label: "قيد التنفيذ" },
+    { id: "delivering", label: "خرج للتوصيل" },
+    { id: "done", label: "اتسلّم" }
+  ];
+  var STATUS_TEXT = { "new": "استلمنا طلبك وهنأكده معاك", preparing: "طلبك قيد التنفيذ دلوقتي", delivering: "طلبك خرج للتوصيل وفي الطريق ليك", done: "طلبك اتسلّم. بالهنا والشفا!", cancelled: "الطلب ده اتلغى" };
+  state.track = {};
+  state.subs = {};
+
+  function loadMyOrders() {
+    try { var v = JSON.parse(localStorage.getItem(ORDERS_KEY) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+  }
+  function saveMyOrders(list) {
+    try { localStorage.setItem(ORDERS_KEY, JSON.stringify(list.slice(0, 15))); } catch (e) {}
+  }
+  function addMyOrder(id, code) {
+    var list = loadMyOrders().filter(function (o) { return o.id !== id; });
+    list.unshift({ id: id, code: code || PB.orderCode(id), at: Date.now(), status: "" });
+    saveMyOrders(list);
+  }
+  function loadCustomer() {
+    try { return JSON.parse(localStorage.getItem(CUSTOMER_KEY) || "{}") || {}; } catch (e) { return {}; }
+  }
+  function isActive(st) { return st === "new" || st === "preparing" || st === "delivering"; }
+
+  var audioCtx = null;
+  document.addEventListener("click", function () {
+    try { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === "suspended") audioCtx.resume(); } catch (e) {}
+  }, { once: true });
+  function ding() {
+    try {
+      if (!audioCtx) return;
+      [0, 0.18].forEach(function (t0, i) {
+        var o = audioCtx.createOscillator(), g = audioCtx.createGain();
+        o.frequency.value = i ? 1046 : 784;
+        g.gain.setValueAtTime(0.0001, audioCtx.currentTime + t0);
+        g.gain.exponentialRampToValueAtTime(0.25, audioCtx.currentTime + t0 + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + t0 + 0.25);
+        o.connect(g); g.connect(audioCtx.destination);
+        o.start(audioCtx.currentTime + t0); o.stop(audioCtx.currentTime + t0 + 0.27);
+      });
+    } catch (e) {}
+  }
+
+  function notifyChange(code, st) {
+    var msg = "طلب #" + code + ": " + (STATUS_TEXT[st] || st);
+    PB.toast(msg);
+    ding();
+    try { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); } catch (e) {}
+    try {
+      if ("Notification" in window && Notification.permission === "granted") {
+        new Notification("Plan B", { body: msg, icon: "logo.jpg", tag: "planb-" + code });
+      }
+    } catch (e) {}
+  }
+
+  function askNotifications(btn) {
+    if (!("Notification" in window)) { PB.toast("المتصفح ده مش بيدعم التنبيهات", "error"); return; }
+    Notification.requestPermission().then(function (p) {
+      PB.toast(p === "granted" ? "تمام، هنبلّغك أول ما حالة طلبك تتغيّر" : "التنبيهات مقفولة من المتصفح");
+      if (btn) btn.remove();
+    });
+  }
+
+  function watchOrders() {
+    if (!state.fb) return;
+    var fs = state.fb.fs, db = state.fb.db;
+    var week = Date.now() - 7 * 24 * 3600 * 1000;
+    loadMyOrders().forEach(function (mo) {
+      if (state.subs[mo.id] || mo.at < week) return;
+      state.subs[mo.id] = fs.onSnapshot(fs.doc(db, "orderStatus", mo.id), function (snap) {
+        if (!snap.exists()) return;
+        var d = snap.data();
+        state.track[mo.id] = d;
+        var list = loadMyOrders();
+        list.forEach(function (x) {
+          if (x.id !== mo.id) return;
+          if (x.status && x.status !== d.status) notifyChange(x.code || PB.orderCode(x.id), d.status);
+          x.status = d.status;
+        });
+        saveMyOrders(list);
+        renderOrdersBadge();
+        if (state.view === "orders" && !document.getElementById("drawer").classList.contains("hidden")) renderCart();
+      }, function (e) { console.error(e); });
+    });
+  }
+
+  function renderOrdersBadge() {
+    var n = loadMyOrders().filter(function (o) { var t = state.track[o.id]; return t && isActive(t.status); }).length;
+    var b = document.getElementById("ordersCount");
+    if (!b) return;
+    b.textContent = String(n);
+    b.classList.toggle("hidden", n === 0);
+  }
+
+  function stepsView(st) {
+    var idx = STEPS.map(function (x) { return x.id; }).indexOf(st);
+    return el("ol", { class: "steps" + (st === "cancelled" ? " steps--off" : "") },
+      STEPS.map(function (x, i) {
+        return el("li", { class: "step" + (i < idx ? " step--done" : "") + (i === idx ? " step--now" : ""), "aria-current": i === idx ? "step" : null },
+          el("span", { class: "step__dot", "aria-hidden": "true" }), el("span", { text: x.label }));
+      }));
+  }
+
+  function renderOrdersView(body, foot) {
+    var list = loadMyOrders();
+    if (!state.fb) {
+      body.appendChild(el("div", { class: "empty", text: "متابعة الطلبات مش متاحة دلوقتي. تقدر تكلمنا على واتساب." }));
+    } else if (!list.length) {
+      body.appendChild(el("div", { class: "empty", text: "لسه ما طلبتش حاجة من الموبايل ده." }));
+    } else {
+      list.forEach(function (mo) {
+        var t = state.track[mo.id];
+        var st = t ? t.status : "";
+        var when = new Date(mo.at).toLocaleString("ar-EG", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+        body.appendChild(el("article", { class: "track" + (isActive(st) ? " track--active" : "") },
+          el("div", { class: "track__head" },
+            el("strong", { class: "order__code", text: "#" + (mo.code || PB.orderCode(mo.id)) }),
+            el("span", { class: "order__meta", text: when })),
+          t ? el("p", { class: "track__status", text: STATUS_TEXT[st] || st }) : el("p", { class: "order__meta", text: "جاري التحميل…" }),
+          t ? stepsView(st) : null,
+          t && Array.isArray(t.items) ? el("p", { class: "order__meta", text: t.items.map(function (l) { return (Number(l.qty) || 0) + " × " + (l.name || ""); }).join("، ") + "  ·  " + money(t.total) }) : null
+        ));
+      });
+    }
+    if ("Notification" in window && Notification.permission === "default" && state.fb && list.length) {
+      var nb = el("button", { type: "button", class: "btn btn--ghost btn--sm", text: "فعّل التنبيهات على الموبايل" });
+      nb.addEventListener("click", function () { askNotifications(nb); });
+      body.appendChild(nb);
+    }
+
+    // بياناتي
+    var c = loadCustomer();
+    var f = el("form", { class: "form profile" },
+      el("h3", { text: "بياناتي", class: "profile__title" }),
+      el("p", { class: "hint", text: "بتتحفظ على الموبايل ده وبتتملى لوحدها في كل طلب." }),
+      el("label", { class: "field" }, "الاسم", el("input", { name: "name", type: "text", maxlength: "80", autocomplete: "name", value: c.name || "" })),
+      el("label", { class: "field" }, "رقم الموبايل", el("input", { name: "phone", type: "tel", maxlength: "20", autocomplete: "tel", dir: "ltr", style: "text-align:right", value: c.phone || "" })),
+      el("label", { class: "field" }, "العنوان", el("textarea", { name: "address", maxlength: "400", autocomplete: "street-address" })),
+      el("button", { type: "submit", class: "btn btn--ghost btn--sm", text: "احفظ بياناتي" })
+    );
+    f.elements["address"].value = c.address || "";
+    f.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var d = { name: f.elements["name"].value.trim(), phone: f.elements["phone"].value.trim(), address: f.elements["address"].value.trim() };
+      try { localStorage.setItem(CUSTOMER_KEY, JSON.stringify(d)); } catch (e2) {}
+      PB.toast("اتحفظت بياناتك");
+    });
+    body.appendChild(f);
+    foot.appendChild(el("button", { type: "button", class: "btn btn--ghost", text: "رجوع للمنيو", onclick: closeCart }));
+  }
+
+  function openOrders() {
+    state.view = "orders";
+    openCart(true);
+  }
+
   /* ---------- start ---------- */
   function wireStatic() {
     document.getElementById("year").textContent = String(new Date().getFullYear());
@@ -348,7 +526,8 @@
       a.href = "tel:+" + String(C.whatsapp).replace(/\D/g, "");
       if (a.textContent.trim().charAt(0) === "+") a.textContent = C.phoneDisplay || ("+" + C.whatsapp);
     });
-    document.querySelectorAll("[data-open-cart]").forEach(function (b) { b.addEventListener("click", openCart); });
+    document.querySelectorAll("[data-open-cart]").forEach(function (b) { b.addEventListener("click", function () { openCart(); }); });
+    document.querySelectorAll("[data-open-orders]").forEach(function (b) { b.addEventListener("click", openOrders); });
     document.getElementById("closeCart").addEventListener("click", closeCart);
     document.getElementById("overlay").addEventListener("click", closeCart);
     document.addEventListener("keydown", function (e) {
@@ -371,9 +550,22 @@
     if (state.remote.cats === null || state.remote.items === null) { useDefaults(); renderMenu(); renderCart(); }
   }, 10000);
 
+  // رابط تتبع من رسالة الواتساب: ?track=ORDER_ID
+  var trackParam = null;
+  try {
+    var qp = new URLSearchParams(location.search).get("track");
+    if (qp && /^[A-Za-z0-9]{10,40}$/.test(qp)) {
+      trackParam = qp;
+      if (!loadMyOrders().some(function (o) { return o.id === qp; })) addMyOrder(qp, PB.orderCode(qp));
+      history.replaceState(null, "", location.pathname + location.hash);
+    }
+  } catch (e) {}
+
   PB.firebase(false).then(function (fb) {
     state.fb = fb;
     var fs = fb.fs, db = fb.db;
+    watchOrders();
+    if (trackParam) openOrders();
     fs.onSnapshot(fs.collection(db, "categories"), function (snap) {
       state.remote.cats = snap.docs.map(function (d) { return Object.assign({}, d.data(), { id: d.id }); });
       if (state.remote.items !== null) clearTimeout(timer);
