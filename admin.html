@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>لوحة إدارة Plan B</title>
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="assets/logo.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Lalezar&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header class="site-header admin-top">
+  <div class="wrap">
+    <a class="logo" href="index.html" aria-label="افتح الموقع"><img src="assets/logo.jpg" alt="Plan B"></a>
+    <div class="admin-user hidden" id="userBox">
+      <span id="userEmail" dir="ltr"></span>
+      <button type="button" class="btn btn--ghost btn--sm" id="logout">خروج</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="notice hidden" id="setupNotice">
+    <h1>لوحة الإدارة محتاجة ربط بـ Firebase</h1>
+    <p>افتح ملف <code dir="ltr">js/config.js</code> والصق بيانات مشروع Firebase، وبعدين ارفع الموقع تاني. الخطوات كاملة موجودة في ملف «طريقة التشغيل».</p>
+  </section>
+
+  <section class="login hidden" id="loginBox" aria-labelledby="loginTitle">
+    <h1 id="loginTitle">دخول الإدارة</h1>
+    <p class="hint" style="font-size:16px;margin:0">ادخل بحساب جوجل المسموح له بالإدارة.</p>
+    <p class="error hidden" id="loginErr" role="alert"></p>
+    <button type="button" class="btn btn--primary" id="loginBtn">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M20 12.2c0-.6-.1-1.2-.2-1.7H12v3.3h4.5a4 4 0 0 1-1.7 2.6v2.1h2.7c1.6-1.5 2.5-3.7 2.5-6.3z"></path><path d="M12 20c2.3 0 4.2-.8 5.5-2l-2.7-2.1c-.7.5-1.7.8-2.8.8a4.9 4.9 0 0 1-4.6-3.4H4.6v2.2A8 8 0 0 0 12 20z"></path><path d="M7.4 13.3a4.8 4.8 0 0 1 0-3.1V8H4.6a8 8 0 0 0 0 7.5z"></path><path d="M12 6.9c1.3 0 2.4.4 3.3 1.3l2.4-2.4A8 8 0 0 0 4.6 8l2.8 2.2A4.9 4.9 0 0 1 12 6.9z"></path></svg>
+      الدخول بحساب جوجل
+    </button>
+  </section>
+
+  <div class="hidden" id="app">
+    <div class="admin-tabs" role="tablist" aria-label="أقسام الإدارة">
+      <button type="button" class="tab" role="tab" data-panel="orders" aria-selected="true">الطلبات <span id="newBadge"></span></button>
+      <button type="button" class="tab" role="tab" data-panel="menu" aria-selected="false">المنيو والأسعار</button>
+      <button type="button" class="tab" role="tab" data-panel="settings" aria-selected="false">بيانات المحل</button>
+    </div>
+
+    <section class="panel" id="panel-orders" role="tabpanel">
+      <div class="stats" id="stats"></div>
+      <div class="chips" id="chips" aria-label="فلترة الطلبات"></div>
+      <div class="orders" id="ordersList"><div class="empty">جاري تحميل الطلبات…</div></div>
+    </section>
+
+    <section class="panel hidden" id="panel-menu" role="tabpanel">
+      <div id="menuAdmin"><div class="empty">جاري تحميل المنيو…</div></div>
+    </section>
+
+    <section class="panel hidden" id="panel-settings" role="tabpanel">
+      <form class="settings" id="settingsForm">
+        <label class="toggle full"><input type="checkbox" name="acceptingOrders"> بنستقبل طلبات أونلاين دلوقتي</label>
+        <label class="field">رسوم التوصيل (ج.م)
+          <input type="number" name="deliveryFee" min="0" step="1" inputmode="numeric">
+        </label>
+        <label class="field">مواعيد العمل
+          <input type="text" name="hours" maxlength="120" placeholder="مثلًا: يوميًا من ١٢ الظهر لـ ٢ بالليل">
+        </label>
+        <label class="field full">العنوان
+          <input type="text" name="address" maxlength="200">
+        </label>
+        <label class="field full">ملاحظة التوصيل
+          <input type="text" name="deliveryNote" maxlength="200" placeholder="مثلًا: التوصيل لحد ٥ كيلو">
+        </label>
+        <label class="field">لينك فيسبوك
+          <input type="url" name="facebook" dir="ltr" placeholder="https://">
+        </label>
+        <label class="field">لينك إنستجرام
+          <input type="url" name="instagram" dir="ltr" placeholder="https://">
+        </label>
+        <label class="field">لينك تيك توك
+          <input type="url" name="tiktok" dir="ltr" placeholder="https://">
+        </label>
+        <div class="full"><button type="submit" class="btn btn--primary">احفظ البيانات</button></div>
+      </form>
+    </section>
+  </div>
+</main>
+
+<script src="js/config.js"></script>
+<script src="js/common.js"></script>
+<script src="js/admin.js"></script>
+</body>
+</html>
